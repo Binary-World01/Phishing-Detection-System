@@ -1,0 +1,52 @@
+version: "3.9"
+
+services:
+  redis:
+    image: redis:alpine
+    container_name: sandbox-redis
+    ports:
+      - "6379:6379"
+    networks:
+      - sandbox-net
+
+  worker:
+    build: .
+    container_name: phishing-sandbox-worker
+    depends_on:
+      - redis
+    # Mount the .env file if it exists, or provide variables directly here
+    env_file:
+      - .env
+    environment:
+      - REDIS_HOST=redis
+      - REDIS_PORT=6379
+    networks:
+      - sandbox-net
+    # --- Defense in Depth ---
+    # We drop ALL kernel capabilities to prevent the container from performing privileged operations
+    # like raw socket creation, module loading, or escaping the host namespace.
+    cap_drop:
+      - ALL
+    # In some highly constrained setups, Playwright may need seccomp unconfined, 
+    # but dropping Caps is a stronger initial baseline.
+    init: true # Use an init process to reap zombie Chrome tabs properly
+
+  # A helper service to inject test jobs without running node on the host
+  simulator:
+    build: .
+    container_name: sandbox-simulator
+    depends_on:
+      - worker
+    env_file:
+      - .env
+    environment:
+      - REDIS_HOST=redis
+    networks:
+      - sandbox-net
+    # Override the entrypoint to run the simulate script instead of the worker
+    entrypoint: ["node", "simulate.js"]
+
+networks:
+  sandbox-net:
+    # A dedicated bridge network for the sandbox environment
+    driver: bridge
